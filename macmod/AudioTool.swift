@@ -101,6 +101,13 @@ final class AudioTool: NSObject, MacModPlugin, NSMenuDelegate {
         }
         menu.addItem(.separator())
         addSection(menu, title: "Input", direction: .input)
+        if let busy = switcher.busyBluetoothMic {
+            menu.addItem(ModMenu.disabled("An app is using \(busy.name), so sound quality is low"))
+            menu.addItem(ModMenu.disabled("Choose another microphone in that app"))
+        }
+        let protect = ModMenu.item("Keep Headphone Sound High Quality", target: self, action: #selector(toggleProtect))
+        protect.state = switcher.avoidBluetoothMic ? .on : .off
+        menu.addItem(protect)
         if switcher.keptInputUID != nil {
             let keep = ModMenu.item("Keep This Microphone", target: self, action: #selector(toggleKeep))
             keep.state = .on
@@ -119,7 +126,8 @@ final class AudioTool: NSObject, MacModPlugin, NSMenuDelegate {
         if list.isEmpty { menu.addItem(ModMenu.disabled(direction == .output ? "No speakers" : "No microphones")) }
         let current = direction == .output ? switcher.defaultOutput : switcher.defaultInput
         for device in list {
-            let item = ModMenu.item(device.name, target: self,
+            let lowers = direction == .input && device.isBluetooth
+            let item = ModMenu.item(lowers ? "\(device.name) (lowers sound quality)" : device.name, target: self,
                                     action: direction == .output ? #selector(pickOutput(_:)) : #selector(pickInput(_:)))
             item.representedObject = device.uid
             item.state = device.id == current ? .on : .off
@@ -159,6 +167,7 @@ final class AudioTool: NSObject, MacModPlugin, NSMenuDelegate {
     }
     @objc private func volumeChanged(_ sender: NSSlider) { switcher.volume = sender.floatValue }
     @objc private func toggleMute() { switcher.isMuted.toggle() }
+    @objc private func toggleProtect() { switcher.avoidBluetoothMic.toggle() }
     @objc private func toggleKeep() { switcher.keptInputUID = nil }
     @objc private func openSoundSettings() { switcher.openSoundSettings() }
     @objc private func openSettings() { ModHost.openSettings(Self.id) }

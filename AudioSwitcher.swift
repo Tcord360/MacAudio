@@ -18,6 +18,10 @@ struct AudioDevice: Identifiable, Hashable {
     let hasInput: Bool
     let transport: UInt32
 
+    var isBluetooth: Bool {
+        transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
+    }
+
     /// SF Symbol that fits how the device is connected.
     func symbol(for direction: AudioDirection) -> String {
         switch transport {
@@ -47,6 +51,10 @@ enum AudioPrefs {
     static var moveSystemSounds: Bool {
         get { store.object(forKey: "moveSystemSounds") as? Bool ?? true }
         set { store.set(newValue, forKey: "moveSystemSounds") }
+    }
+    static var avoidBluetoothMic: Bool {
+        get { store.object(forKey: "avoidBluetoothMic") as? Bool ?? true }
+        set { store.set(newValue, forKey: "avoidBluetoothMic") }
     }
     static var keptInputUID: String? {
         get { store.string(forKey: "keptInputUID") }
@@ -158,8 +166,19 @@ final class AudioSwitcher: ObservableObject {
     }
     /// The microphone to switch back to when macOS picks another one by itself.
     @Published var keptInputUID: String? = AudioPrefs.keptInputUID {
-        didSet { AudioPrefs.keptInputUID = keptInputUID; enforceKeptInput() }
+        didSet { AudioPrefs.keptInputUID = keptInputUID; enforceInput() }
     }
+    /// Keep the microphone off Bluetooth headphones, so they stay in high-quality playback.
+    /// Using a Bluetooth mic puts the whole headset into call mode, which no app can prevent.
+    @Published var avoidBluetoothMic: Bool = AudioPrefs.avoidBluetoothMic {
+        didSet {
+            AudioPrefs.avoidBluetoothMic = avoidBluetoothMic
+            allowedBluetoothUID = nil
+            enforceInput()
+        }
+    }
+    /// A Bluetooth mic the user picked by hand; left alone until it disconnects.
+    private var allowedBluetoothUID: String?
 
     private var listener: AudioObjectPropertyListenerBlock?
     private let watched: [AudioObjectPropertySelector] = [
@@ -232,14 +251,45 @@ final class AudioSwitcher: ObservableObject {
         }
         defaultOutput = CA.get(CA.system, kAudioHardwarePropertyDefaultOutputDevice, fallback: AudioObjectID(0))
         defaultInput = CA.get(CA.system, kAudioHardwarePropertyDefaultInputDevice, fallback: AudioObjectID(0))
-        enforceKeptInput()
+        if let uid = allowedBluetoothUID, !inputs.contains(where: { $0.uid == uid }) { allowedBluetoothUID = nil }
+        enforceInput()
     }
 
-    private func enforceKeptInput() {
-        guard let uid = keptInputUID,
-              let kept = inputs.first(where: { $0.uid == uid }),
-              kept.id != defaultInput else { return }
-        if CA.set(CA.system, kAudioHardwarePropertyDefaultInputDevice, kept.id) { defaultInput = kept.id }
+    private func enforceInput() {
+        // Only while the tool is on: a switched-off tool never changes the microphone.
+        guard listener != nil, let target = wantedInput, target.id != defaultInput else { return }
+        if CA.set(CA.system, kAudioHardwarePropertyDefaultInputDevice, target.id) { defaultInput = target.id }
+    }
+
+    /// The microphone to switch to now, or nil to leave the current one.
+    private var wantedInput: AudioDevice? {
+        if let uid = keptInputUID, let kept = inputs.first(where: { $0.uid == uid }) { return kept }
+        guard avoidBluetoothMic, let current = currentInput, current.isBluetooth,
+              current.uid != allowedBluetoothUID else { return nil }
+        return fallbackInput
+    }
+
+    /// The best microphone that leaves Bluetooth headphones alone: the Mac's own, else a USB or
+    /// other wired one. Virtual devices and iPhone microphones are never picked automatically.
+    var fallbackInput: AudioDevice? {
+        let wired: [UInt32] = [kAudioDeviceTransportTypeBuiltIn, kAudioDeviceTransportTypeUSB,
+                               kAudioDeviceTransportTypeThunderbolt, kAudioDeviceTransportTypeDisplayPort,
+                               kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeFireWire,
+                               kAudioDeviceTransportTypePCI]
+        for transport in wired {
+            if let device = inputs.first(where: { $0.transport == transport }) { return device }
+        }
+        return nil
+    }
+
+    /// A Bluetooth mic some app has open right now, even if it isn't the default one. Apps such as
+    /// Zoom or Discord can pick a microphone themselves, which lowers the headset's sound.
+    var busyBluetoothMic: AudioDevice? {
+        inputs.first {
+            // A device with both directions counts as running while it only plays, so skip those.
+            $0.isBluetooth && !$0.hasOutput
+                && CA.get($0.id, kAudioDevicePropertyDeviceIsRunningSomewhere, fallback: UInt32(0)) != 0
+        }
     }
 
     // MARK: Switching
@@ -252,7 +302,8 @@ final class AudioSwitcher: ObservableObject {
                 CA.set(CA.system, kAudioHardwarePropertyDefaultSystemOutputDevice, device.id)
             }
         case .input:
-            // Picking a microphone by hand is what the user wants now, so it becomes the kept one.
+            // Picking a microphone by hand is what the user wants now, even a Bluetooth one.
+            allowedBluetoothUID = device.isBluetooth ? device.uid : nil
             if keptInputUID != nil, keptInputUID != device.uid { keptInputUID = device.uid }
             CA.set(CA.system, kAudioHardwarePropertyDefaultInputDevice, device.id)
         }

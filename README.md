@@ -6,7 +6,8 @@ A tool for [MacMod's](https://github.com/Tcord360/MacMods) that lets you pick yo
 - The icon shows how the current speaker is connected: built-in, Bluetooth headphones, AirPlay, or a display.
 - A volume slider and Mute for the current speaker.
 - Alerts and sound effects move to the chosen speaker too (can be turned off).
-- **Keep this microphone**: macOS switches to the AirPods or headset microphone when they connect, which also drops their sound quality. With a microphone kept, Audio Switcher switches back to it whenever it's connected.
+- **Keep headphone sound high quality** (on by default): Bluetooth headphones drop to call quality while their own microphone is in use. When macOS switches the input to them, Audio Switcher switches it to the Mac's built-in or a wired microphone. Picking the headphones' microphone from the menu still works. The menu warns when an app has opened the headphones' microphone itself.
+- **Keep this microphone**: with a microphone kept, Audio Switcher switches back to it whenever it's connected.
 - Hide devices you never use (per speaker or microphone). The one in use is always shown.
 
 The list updates by itself when headphones, AirPods or displays are connected or taken away.
