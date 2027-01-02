@@ -12,7 +12,7 @@ MODULE="AudioSwitcherModule"        # Swift module name (unique per plug-in)
 PRINCIPAL="MMAudioTool"             # Objective-C name of the plug-in class in macmod/
 MIN_OS="14.0"
 BUILD="${BUILD_NUMBER:-0}"
-SOURCES=(AudioSwitcher.swift AudioSettingsView.swift macmod/*.swift)
+SOURCES=(AudioSwitcher.swift AppMixer.swift AudioSettingsView.swift macmod/*.swift)
 RESOURCES=()
 
 OUT=build/macmod

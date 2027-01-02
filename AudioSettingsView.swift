@@ -2,9 +2,11 @@
 // and the microphone to keep when macOS switches inputs on its own.
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct AudioSettingsView: View {
     @ObservedObject var switcher: AudioSwitcher
+    @ObservedObject var mixer: AppMixer
 
     var body: some View {
         Form {
@@ -45,6 +47,8 @@ struct AudioSettingsView: View {
                 Text("With a microphone kept, Audio Switcher switches back to it whenever it's connected. Picking another microphone from the menu keeps that one instead.")
             }
 
+            MixerSection(mixer: mixer)
+
             DeviceSection(switcher: switcher, title: "Speakers", direction: .output, devices: switcher.outputs)
             DeviceSection(switcher: switcher, title: "Microphones", direction: .input, devices: switcher.inputs)
 
@@ -53,7 +57,54 @@ struct AudioSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { switcher.refresh() }
+        .onAppear { switcher.refresh(); mixer.refresh() }
+    }
+}
+
+private struct MixerSection: View {
+    @ObservedObject var mixer: AppMixer
+
+    /// Apps using sound now, plus excluded ones that aren't.
+    private var rows: [(id: String, name: String)] {
+        let open = mixer.apps.map { (id: $0.id, name: $0.name) }
+        let closed = mixer.excluded.filter { e in !open.contains { $0.id == e.key } }
+            .map { (id: $0.key, name: $0.value) }.sorted { $0.name < $1.name }
+        return open + closed
+    }
+
+    var body: some View {
+        Section {
+            if let message = mixer.accessMessage {
+                Label(message, systemImage: "exclamationmark.triangle")
+                if mixer.access == .denied { Button("Open Privacy Settings") { mixer.openPrivacySettings() } }
+                if mixer.access == .notAsked { Button("Allow…") { mixer.requestAccess() } }
+            }
+            ForEach(rows, id: \.id) { app in
+                let excluded = mixer.excluded[app.id] != nil
+                HStack {
+                    Text(app.name).frame(width: 140, alignment: .leading).lineLimit(1)
+                    Slider(value: Binding(get: { mixer.volume(of: app.id) },
+                                          set: { mixer.setVolume($0, of: app.id) }), in: 0...1)
+                        .labelsHidden()
+                        .disabled(excluded)
+                    Toggle("Exclude", isOn: Binding(get: { excluded },
+                                                    set: { mixer.setExcluded(app.id, name: app.name, $0) }))
+                }
+            }
+            Button("Exclude Another App…") { pickApp() }
+        } header: {
+            Text("App volumes")
+        } footer: {
+            Text("The sliders are also in the speaker menu in the menu bar. Excluded apps are left out of the mixer and their sound is never touched.")
+        }
+    }
+
+    private func pickApp() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.application]
+        guard panel.runModal() == .OK, let url = panel.url, let id = Bundle(url: url)?.bundleIdentifier else { return }
+        mixer.setExcluded(id, name: url.deletingPathExtension().lastPathComponent, true)
     }
 }
 

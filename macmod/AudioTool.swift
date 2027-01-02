@@ -14,10 +14,11 @@ final class AudioTool: NSObject, MacModPlugin, NSMenuDelegate {
     let toolID = AudioTool.id
     let title = "Audio Switcher"
     let symbol = "speaker.wave.2"
-    let blurb = "Pick your speaker or microphone from the menu bar, without opening System Settings."
+    let blurb = "Pick your speaker or microphone and set each app's volume from the menu bar."
     let canStopLive = true
 
     private let switcher = AudioSwitcher()
+    private let mixer = AppMixer()
     private var started = false
     private var statusItem: NSStatusItem?
     private var bag = Set<AnyCancellable>()
@@ -28,6 +29,7 @@ final class AudioTool: NSObject, MacModPlugin, NSMenuDelegate {
         guard !started else { return }
         started = true
         switcher.start()
+        mixer.start()
         switcher.$showMenuBarIcon
             .receive(on: DispatchQueue.main)
             .sink { [weak self] show in self?.setStatusItem(visible: show) }
@@ -43,6 +45,7 @@ final class AudioTool: NSObject, MacModPlugin, NSMenuDelegate {
         started = false
         bag.removeAll()
         switcher.stop()
+        mixer.stop()
         setStatusItem(visible: false)
     }
 
@@ -55,7 +58,7 @@ final class AudioTool: NSObject, MacModPlugin, NSMenuDelegate {
     }
 
     func makeSettingsController() -> NSViewController {
-        NSHostingController(rootView: AudioSettingsView(switcher: switcher))
+        NSHostingController(rootView: AudioSettingsView(switcher: switcher, mixer: mixer))
     }
 
     // MARK: Menu bar icon
@@ -100,6 +103,8 @@ final class AudioTool: NSObject, MacModPlugin, NSMenuDelegate {
             menu.addItem(mute)
         }
         menu.addItem(.separator())
+        addMixer(menu)
+        menu.addItem(.separator())
         addSection(menu, title: "Input", direction: .input)
         if let busy = switcher.busyBluetoothMic {
             menu.addItem(ModMenu.disabled("An app is using \(busy.name), so sound quality is low"))
@@ -137,6 +142,58 @@ final class AudioTool: NSObject, MacModPlugin, NSMenuDelegate {
         }
     }
 
+    private func addMixer(_ menu: NSMenu) {
+        mixer.refresh()
+        menu.addItem(ModMenu.disabled("Apps"))
+        if let message = mixer.accessMessage {
+            if mixer.access == .denied {
+                menu.addItem(ModMenu.item(message + "…", target: self, action: #selector(openPrivacy)))
+            } else {
+                menu.addItem(ModMenu.disabled(message))
+            }
+        }
+        if mixer.access == .hostTooOld || mixer.access == .unsupported { return }
+        if mixer.mixable.isEmpty { menu.addItem(ModMenu.disabled("No apps are using sound")) }
+        for app in mixer.mixable { menu.addItem(appItem(app)) }
+        if !mixer.mixable.isEmpty {
+            let exclude = NSMenuItem(title: "Exclude an App", action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            for app in mixer.mixable {
+                let item = ModMenu.item(app.name, target: self, action: #selector(excludeApp(_:)))
+                item.representedObject = app.id
+                sub.addItem(item)
+            }
+            exclude.submenu = sub
+            menu.addItem(exclude)
+        }
+    }
+
+    private func appItem(_ app: MixerApp) -> NSMenuItem {
+        let icon = NSImageView(image: NSRunningApplication.runningApplications(withBundleIdentifier: app.id).first?.icon
+                               ?? NSImage(systemSymbolName: "app", accessibilityDescription: nil) ?? NSImage())
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        let name = NSTextField(labelWithString: app.name)
+        name.font = .menuFont(ofSize: 12)
+        name.lineBreakMode = .byTruncatingTail
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let slider = NSSlider(value: mixer.volume(of: app.id), minValue: 0, maxValue: 1,
+                              target: self, action: #selector(appVolumeChanged(_:)))
+        slider.isContinuous = true
+        slider.controlSize = .small
+        slider.identifier = NSUserInterfaceItemIdentifier(app.id)
+        let stack = NSStackView(views: [icon, name, slider])
+        stack.spacing = 6
+        stack.edgeInsets = NSEdgeInsets(top: 3, left: 20, bottom: 3, right: 14)
+        stack.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
+        NSLayoutConstraint.activate([
+            icon.widthAnchor.constraint(equalToConstant: 16), icon.heightAnchor.constraint(equalToConstant: 16),
+            name.widthAnchor.constraint(equalToConstant: 100),
+        ])
+        let item = NSMenuItem()
+        item.view = stack
+        return item
+    }
+
     private func volumeItem() -> NSMenuItem {
         let slider = NSSlider(value: Double(switcher.volume), minValue: 0, maxValue: 1,
                               target: self, action: #selector(volumeChanged(_:)))
@@ -166,6 +223,14 @@ final class AudioTool: NSObject, MacModPlugin, NSMenuDelegate {
         if let d = device(sender) { switcher.use(d, as: .input) }
     }
     @objc private func volumeChanged(_ sender: NSSlider) { switcher.volume = sender.floatValue }
+    @objc private func appVolumeChanged(_ sender: NSSlider) {
+        if let id = sender.identifier?.rawValue { mixer.setVolume(sender.doubleValue, of: id) }
+    }
+    @objc private func excludeApp(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        mixer.setExcluded(id, name: sender.title, true)
+    }
+    @objc private func openPrivacy() { mixer.openPrivacySettings() }
     @objc private func toggleMute() { switcher.isMuted.toggle() }
     @objc private func toggleProtect() { switcher.avoidBluetoothMic.toggle() }
     @objc private func toggleKeep() { switcher.keptInputUID = nil }
